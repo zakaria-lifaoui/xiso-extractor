@@ -65,7 +65,7 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    static final String VERSION = "3.0";
+    static final String VERSION = "3.1";
     private static final int REQ_ISO = 1;
     private static final int REQ_TREE = 2;
     private static final String PREFS = "xiso_prefs";
@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
         XisoExtractor.Info info;
         String infoMsg;      // why info is unavailable
         boolean notIso;
+        String notIsoDetail = "";
         boolean scanned;
         String status = "";
         int statusColor;
@@ -424,7 +425,6 @@ public class MainActivity extends Activity {
             if (in.titleId != null) sb.append("\nTitle ID: ").append(in.titleId);
             sb.append(in.hasDefaultXex ? "  •  default.xex ✓" : "  •  " + t("ما كاينش default.xex", "no default.xex"));
         } else if (it.notIso) {
-            sb.append("  •  ").append(t("ماشي ISO ديال Xbox 360", "Not an Xbox 360 ISO"));
         } else if (it.infoMsg != null) {
             sb.append("  •  ").append(it.infoMsg);
         } else if (!it.scanned) {
@@ -594,6 +594,7 @@ public class MainActivity extends Activity {
             XisoExtractor.Info info = null;
             String msg = null;
             boolean notIso = false;
+            String nd = "";
             ParcelFileDescriptor pfd = null;
             try {
                 pfd = getContentResolver().openFileDescriptor(it.uri, "r");
@@ -616,6 +617,7 @@ public class MainActivity extends Activity {
                 }
             } catch (NotXisoException e) {
                 notIso = true;
+                nd = e.detail;
             } catch (Exception e) {
                 msg = t("ما قدرتش نقرا الملف: ", "Could not read: ") + e.getMessage();
             } finally {
@@ -624,12 +626,15 @@ public class MainActivity extends Activity {
             final XisoExtractor.Info fi = info;
             final String fm = msg;
             final boolean fn = notIso;
+            final String fd = nd;
             handler.post(() -> {
+                it.notIsoDetail = fd;
                 it.info = fi;
                 it.infoMsg = fm;
                 it.notIso = fn;
                 if (fn) {
-                    it.status = "❌ " + t("ماشي ISO ديال Xbox 360", "Not an Xbox 360 ISO");
+                    it.status = "❌ " + t("ماشي ISO ديال Xbox 360", "Not an Xbox 360 ISO")
+                            + (fd.isEmpty() ? "" : "\n" + fd);
                     it.statusColor = RED;
                 }
                 updateRow(it);
@@ -765,7 +770,7 @@ public class MainActivity extends Activity {
                 try {
                     source = openSource(it);
                     XisoExtractor extractor = new XisoExtractor(source);
-                    extractor.open();
+                    extractor.open(() -> cancelled);
                     XisoExtractor.Info info = it.info != null ? it.info : extractor.info();
                     String folder = "";
                     if (useSub) {
@@ -795,8 +800,8 @@ public class MainActivity extends Activity {
                     break;
                 } catch (NotXisoException e) {
                     failed++;
-                    setStatus(it, "❌ " + t("ماشي ISO ديال Xbox 360", "Not an Xbox 360 ISO"), RED);
-                    logLine("  FAILED: not an Xbox 360 ISO");
+                    setStatus(it, "❌ " + t("ماشي ISO ديال Xbox 360", "Not an Xbox 360 ISO") + "\n" + e.detail, RED);
+                    logLine("  FAILED: not an Xbox 360 ISO. " + e.detail);
                 } catch (SecurityException e) {
                     failed++;
                     setStatus(it, "❌ " + t("الإذن تسالا، عاود اختار الملف/الفولدر", "Permission expired, pick the file/folder again"), RED);

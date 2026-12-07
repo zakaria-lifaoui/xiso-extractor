@@ -7,10 +7,12 @@ drive for a homebrew Xbox 360 dashboard such as Aurora.
 
 No ads, no network permission, no dependencies. Pure Java + the Android SDK.
 
-## Features (v3.0)
+## Features (v3.1)
 
-- Reads XDVDFS images: plain XISO plus XGD3/XGD1 backup layouts
-  (offsets 0x10000, 0x10000+0x02080000, 0x10000+0x18300000, like extract-xiso).
+- Reads XDVDFS images: plain XISO and raw dumps with the game partition at the
+  XGD2 (0x0FD90000), XGD3 (0x02080000 / 0x02090000), XGD1 (0x18300000) or 0x89D80000
+  offsets, plus a fallback scan of the first 2 GB for the XDVDFS header. A "not an Xbox
+  360 ISO" error lists the file size and the offsets that were tried.
 - **Queue**: add many ISOs at once, extract them one after another. One failing
   ISO does not stop the rest. Remove items or clear the queue.
 - **ISO info before extracting**: file size, file count, content size, layout
@@ -76,8 +78,8 @@ $BT/zipalign -f 4 unsigned.apk aligned.apk
 $BT/apksigner sign --ks YOUR.keystore --ks-key-alias xiso --out XISO-Extractor.apk aligned.apk
 ```
 
-> Note: **v3.0 is signed with a new key** (v2.x used a different one that no longer
-> exists). Uninstall v2.x once before installing v3.0; after that, v3.x updates install
+> Note: **v3.x is signed with a new key** (v2.x used a different one that no longer
+> exists). Uninstall v2.x once before installing v3.x; after that, v3.x updates install
 > in place. Releases here are signed with the maintainer's key. If you build and
 > sign with your own key, Android will refuse to install it as an update over
 > a release build (signature mismatch) - uninstall first.

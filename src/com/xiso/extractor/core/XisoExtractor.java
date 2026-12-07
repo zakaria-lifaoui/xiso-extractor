@@ -17,7 +17,10 @@ public class XisoExtractor {
     private static final long SECTOR = 2048L;
     private static final long HEADER = 0x10000L;
     // Offsets tried by extract-xiso: plain XISO, XGD3 (backup) and XGD1 layouts.
-    private static final long[] BASE_OFFSETS = {0L, 0x02080000L, 0x18300000L};
+    // Plain XISO, XGD2 (0x0FD90000, most 360 retail dumps), XGD3 (0x02080000, 0x02090000),
+    // XGD1 (0x18300000) and the original-Xbox style 0x89D80000 layout.
+    private static final long[] BASE_OFFSETS = {0L, 0x0FD90000L, 0x02080000L, 0x02090000L, 0x18300000L, 0x89D80000L};
+    private static final long SCAN_LIMIT = 2L * 1024 * 1024 * 1024; // fallback scan range
     private static final byte[] MAGIC = "MICROSOFT*XBOX*MEDIA".getBytes(Charset.forName("US-ASCII"));
     private static final int BUFFER_SIZE = 1024 * 1024; // 1 MB streaming chunks
 
@@ -60,24 +63,69 @@ public class XisoExtractor {
 
     /** Finds the XDVDFS header and reads the root directory record. */
     public void open() throws IOException {
+        open(null);
+    }
+
+    /** Same as open(); the scan fallback checks cancel (may be null). */
+    public void open(CancelCheck cancel) throws IOException {
         byte[] buf = new byte[64];
+        long fileSize = src.size();
+        StringBuilder tried = new StringBuilder();
         for (long base : BASE_OFFSETS) {
             long pos = base + HEADER;
-            if (pos + 28 > src.size()) continue;
-            src.readAt(pos, buf, 0, 40);
-            boolean match = true;
-            for (int i = 0; i < MAGIC.length; i++) {
-                if (buf[i] != MAGIC[i]) { match = false; break; }
-            }
-            if (match) {
-                this.baseOffset = base;
-                this.rootSector = u32(buf, 20);
-                this.rootSize = u32(buf, 24);
-                return;
+            if (tried.length() > 0) tried.append(", ");
+            tried.append("0x").append(Long.toHexString(base).toUpperCase());
+            if (pos + 28 > fileSize) { tried.append("(beyond end)"); continue; }
+            if (tryHeader(pos, buf)) { setBase(base, buf); return; }
+        }
+        // Fallback: look for the magic on 2048-byte boundaries in the first ~2 GB.
+        long limit = Math.min(fileSize, SCAN_LIMIT);
+        byte[] chunk = new byte[1024 * 1024 + 4096];
+        long scanned = 0;
+        for (long off = HEADER; off < limit; off += 1024 * 1024) {
+            if (cancel != null && cancel.isCancelled()) throw new CancelledException();
+            int want = (int) Math.min(chunk.length, fileSize - off);
+            if (want < 40) break;
+            int got = src.readAt(off, chunk, 0, want);
+            if (got < 40) break;
+            scanned = off + got;
+            int maxStart = Math.min(got - 40, 1024 * 1024 - 1);
+            for (int i = 0; i <= maxStart; i += (int) SECTOR) {
+                if (matches(chunk, i)) {
+                    long base = off + i - HEADER;
+                    if (base < 0) continue;
+                    // the header sector repeats the magic at 0x7EC; require it when readable
+                    byte[] tail = new byte[MAGIC.length];
+                    if (src.readAt(off + i + 0x7EC, tail, 0, tail.length) == tail.length && !matches(tail, 0)) continue;
+                    src.readAt(off + i, buf, 0, 40);
+                    setBase(base, buf);
+                    return;
+                }
             }
         }
-        throw new NotXisoException();
+        tried.append(" + scan of first ").append(scanned / (1024 * 1024)).append(" MB");
+        throw new NotXisoException("Size " + fileSize + " bytes. Offsets tried: " + tried + ".");
     }
+
+    private boolean tryHeader(long pos, byte[] buf) throws IOException {
+        int n = src.readAt(pos, buf, 0, 40);
+        return n >= 28 && matches(buf, 0);
+    }
+
+    private static boolean matches(byte[] b, int o) {
+        if (o + MAGIC.length > b.length) return false;
+        for (int i = 0; i < MAGIC.length; i++) if (b[o + i] != MAGIC[i]) return false;
+        return true;
+    }
+
+    private void setBase(long base, byte[] buf) {
+        this.baseOffset = base;
+        this.rootSector = u32(buf, 20);
+        this.rootSize = u32(buf, 24);
+    }
+
+    /** Offset of the game partition inside the image (valid after open()). */
+    public long getBaseOffset() { return baseOffset; }
 
     /** Lists files (not directories) in the ISO. */
     public List<Entry> listFiles() throws IOException {
@@ -94,7 +142,11 @@ public class XisoExtractor {
         List<Entry> all = listFiles();
         Info in = new Info();
         in.fileCount = all.size();
-        in.layout = baseOffset == 0L ? "XISO" : (baseOffset == 0x02080000L ? "XGD3" : "XGD1");
+        in.layout = baseOffset == 0L ? "XISO"
+                : (baseOffset == 0x0FD90000L ? "XGD2"
+                : (baseOffset == 0x02080000L || baseOffset == 0x02090000L ? "XGD3"
+                : (baseOffset == 0x18300000L ? "XGD1"
+                : "raw @0x" + Long.toHexString(baseOffset).toUpperCase())));
         Entry xex = null;
         for (Entry e : all) {
             in.totalBytes += e.size;
