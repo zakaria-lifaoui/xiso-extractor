@@ -31,6 +31,26 @@ public class XisoExtractor {
         }
     }
 
+    /** Summary of an ISO, shown before extraction. */
+    public static class Info {
+        public int fileCount;
+        public long totalBytes;
+        public boolean hasDefaultXex;
+        public long xexSize;
+        public String titleId;     // 8 hex digits from default.xex, or null
+        public String mediaId;     // 8 hex digits from default.xex, or null
+        public String layout;      // "XISO", "XGD3" or "XGD1"
+    }
+
+    /** Number of bytes skipped (already present) by the last extract() call. */
+    public long skippedBytes;
+    public int skippedFiles;
+    /** When true, every written file is checked (exists with the right size) after it is closed. */
+    public boolean verifySizes;
+
+    private int nodeBudget;
+    private int depth;
+
     private final RandomAccessSource src;
     private long baseOffset = -1;
     private long rootSector;
@@ -63,12 +83,70 @@ public class XisoExtractor {
     public List<Entry> listFiles() throws IOException {
         if (baseOffset < 0) throw new IOException("Not opened");
         List<Entry> out = new ArrayList<Entry>();
+        nodeBudget = 2000000;
+        depth = 0;
         parseDir("", rootSector, rootSize, out);
         return out;
     }
 
+    /** Reads the directory tree and the title id of default.xex (if readable). */
+    public Info info() throws IOException {
+        List<Entry> all = listFiles();
+        Info in = new Info();
+        in.fileCount = all.size();
+        in.layout = baseOffset == 0L ? "XISO" : (baseOffset == 0x02080000L ? "XGD3" : "XGD1");
+        Entry xex = null;
+        for (Entry e : all) {
+            in.totalBytes += e.size;
+            if (e.path.equalsIgnoreCase("default.xex")) xex = e;
+        }
+        if (xex != null) {
+            in.hasDefaultXex = true;
+            in.xexSize = xex.size;
+            try {
+                int want = (int) Math.min(4096, xex.size);
+                byte[] h = new byte[want];
+                int got = src.readAt(xex.dataOffset, h, 0, want);
+                if (got >= 0x18 && h[0] == 'X' && h[1] == 'E' && h[2] == 'X' && h[3] == '2') {
+                    long count = u32be(h, 0x14);
+                    for (int i = 0; i < count && 0x18 + i * 8 + 8 <= got; i++) {
+                        long id = u32be(h, 0x18 + i * 8);
+                        long val = u32be(h, 0x1C + i * 8);
+                        if (id == 0x00040006L && val >= 0 && val + 20 <= got) {
+                            in.mediaId = hex8(u32be(h, (int) val));
+                            in.titleId = hex8(u32be(h, (int) val + 12));
+                            break;
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return in;
+    }
+
+    private static long u32be(byte[] b, int o) {
+        return ((long) (b[o] & 0xFF) << 24) | ((long) (b[o + 1] & 0xFF) << 16)
+                | ((long) (b[o + 2] & 0xFF) << 8) | (long) (b[o + 3] & 0xFF);
+    }
+
+    private static String hex8(long v) {
+        String h = Long.toHexString(v & 0xFFFFFFFFL).toUpperCase();
+        while (h.length() < 8) h = "0" + h;
+        return h;
+    }
+
     private void parseDir(String prefix, long sector, long size, List<Entry> out) throws IOException {
         if (size <= 0 || size > 64L * 1024 * 1024) return; // sanity bound
+        if (++depth > 64) throw new IOException("ISO directory tree is too deep (corrupt image?)");
+        try {
+            parseDirInner(prefix, sector, size, out);
+        } finally {
+            depth--;
+        }
+    }
+
+    private void parseDirInner(String prefix, long sector, long size, List<Entry> out) throws IOException {
         byte[] block = new byte[(int) size];
         long abs = baseOffset + sector * SECTOR;
         int got = src.readAt(abs, block, 0, (int) size);
@@ -79,6 +157,7 @@ public class XisoExtractor {
 
     // Parses the entry at dword offset off, then its left and right subtrees.
     private void parseNode(String prefix, byte[] block, int size, int off, List<Entry> out) throws IOException {
+        if (--nodeBudget < 0) throw new IOException("ISO directory is corrupt (too many entries).");
         int left = u16(block, off);
         if (left == 0xFFFF) {
             // padding entry: real entry starts at the next 2048-byte boundary
@@ -117,6 +196,13 @@ public class XisoExtractor {
      */
     public int extract(OutputTarget target, ProgressListener listener,
                        CancelCheck cancel, boolean onlyDefaultXex) throws IOException {
+        return extract(target, listener, cancel, onlyDefaultXex, false);
+    }
+
+    public int extract(OutputTarget target, ProgressListener listener,
+                       CancelCheck cancel, boolean onlyDefaultXex, boolean skipExisting) throws IOException {
+        skippedBytes = 0;
+        skippedFiles = 0;
         List<Entry> all = listFiles();
         List<Entry> sel = new ArrayList<Entry>();
         long total = 0;
@@ -135,7 +221,15 @@ public class XisoExtractor {
         for (Entry e : sel) {
             if (cancel != null && cancel.isCancelled()) throw new CancelledException();
             if (listener != null) listener.onProgress(done, total, filesDone, sel.size(), e.path);
-            OutputStream os = target.openFile(onlyDefaultXex ? "default.xex" : e.path);
+            String outPath = onlyDefaultXex ? "default.xex" : e.path;
+            if (skipExisting && target.exists(outPath, e.size)) {
+                done += e.size;
+                skippedBytes += e.size;
+                skippedFiles++;
+                filesDone++;
+                continue;
+            }
+            OutputStream os = target.openFile(outPath);
             try {
                 long remaining = e.size;
                 long pos = e.dataOffset;
@@ -150,8 +244,13 @@ public class XisoExtractor {
                     done += n;
                     if (listener != null) listener.onProgress(done, total, filesDone, sel.size(), e.path);
                 }
-            } finally {
+            } catch (IOException | RuntimeException ex) {
                 try { os.close(); } catch (IOException ignored) {}
+                throw ex;
+            }
+            os.close();
+            if (verifySizes && !target.exists(outPath, e.size)) {
+                throw new IOException("Verification failed (wrong size on disk): " + outPath);
             }
             filesDone++;
         }

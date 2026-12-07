@@ -30,6 +30,10 @@ public class TestHarness {
             f.getParentFile().mkdirs();
             return new BufferedOutputStream(new FileOutputStream(f), 1024 * 1024);
         }
+        public boolean exists(String rel, long size) {
+            File f = new File(root, rel);
+            return f.isFile() && f.length() == size;
+        }
         public void close() {}
     }
 
@@ -67,6 +71,22 @@ public class TestHarness {
             } catch (CancelledException e) {
                 System.out.println("CANCEL_OK: " + e.getMessage());
             }
+        } else if (mode.equals("info")) {
+            XisoExtractor x = new XisoExtractor(new RafSource(iso));
+            x.open();
+            XisoExtractor.Info i = x.info();
+            System.out.println("INFO files=" + i.fileCount + " bytes=" + i.totalBytes + " xex=" + i.hasDefaultXex
+                    + " xexSize=" + i.xexSize + " title=" + i.titleId + " media=" + i.mediaId + " layout=" + i.layout);
+        } else if (mode.equals("skip")) {
+            // extract twice into the same folder: second run must skip everything
+            File out = new File(args[2]);
+            XisoExtractor x = new XisoExtractor(new RafSource(iso));
+            x.open();
+            x.verifySizes = true;
+            int a = x.extract(new DirTarget(out), null, null, false, false);
+            int b = x.extract(new DirTarget(out), null, null, false, true);
+            System.out.println("SKIP first=" + a + " second=" + b + " skippedFiles=" + x.skippedFiles
+                    + " skippedBytes=" + x.skippedBytes);
         } else if (mode.equals("corrupt")) {
             try {
                 XisoExtractor x = new XisoExtractor(new RafSource(iso));

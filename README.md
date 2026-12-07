@@ -7,23 +7,34 @@ drive for a homebrew Xbox 360 dashboard such as Aurora.
 
 No ads, no network permission, no dependencies. Pure Java + the Android SDK.
 
-## Features
+## Features (v3.0)
 
 - Reads XDVDFS images: plain XISO plus XGD3/XGD1 backup layouts
   (offsets 0x10000, 0x10000+0x02080000, 0x10000+0x18300000, like extract-xiso).
+- **Queue**: add many ISOs at once, extract them one after another. One failing
+  ISO does not stop the rest. Remove items or clear the queue.
+- **ISO info before extracting**: file size, file count, content size, layout
+  (XISO/XGD3/XGD1), Title ID from `default.xex`, and whether `default.xex` exists.
+- **Free-space check** on the output location (internal storage and USB/SD):
+  refuses to start when the space is clearly not enough.
+- **Open output folder** button.
+- **Progress with speed and ETA** across the whole queue.
+- **Skip existing files** (same size) so an interrupted extraction can be resumed.
+- **Verify** each written file's size after extracting (optional).
+- **Subfolder per ISO**, automatic for 2+ ISOs, optionally with the Title ID in the name.
+- **Share log**: a text log of the last run (errors included) to send to anyone.
+- Dark/light theme, language: Darija + English, Darija only, or English only.
 - Direct random access on the picked ISO (no full copy to phone storage);
   automatic fallback to a staged cache copy, with free-space check, when the
   document provider cannot seek.
 - Streaming extraction in 1 MB chunks: constant memory, fast on multi-GB ISOs.
-- Progress bar with percent, bytes done/total, file counter and current file.
 - Cancel button: stops cleanly between chunks.
 - "Only default.xex" mode.
-- Bilingual UI (Moroccan Arabic + English), dark theme.
-- Remembers the last ISO and output folder (persisted SAF permissions).
-- Completion notification, keep-screen-on while extracting.
-- Overwrites existing files instead of creating "name (1)" duplicates.
-- Clear error messages: not an Xbox ISO, no space, permission expired, cancelled.
-- minSdk 21 (Android 5.0+), targetSdk 29.
+- Remembers the output folder, the queue and settings.
+- Completion notification, keep-screen-on while extracting (both optional).
+- Overwrites existing files (unless "skip existing" is on).
+- Protection against corrupt images (directory depth and entry limits).
+- minSdk 21 (Android 5.0+), targetSdk 29. No network permission, no ads.
 
 ## Layout
 
@@ -65,7 +76,9 @@ $BT/zipalign -f 4 unsigned.apk aligned.apk
 $BT/apksigner sign --ks YOUR.keystore --ks-key-alias xiso --out XISO-Extractor.apk aligned.apk
 ```
 
-> Note: releases here are signed with the maintainer's key. If you build and
+> Note: **v3.0 is signed with a new key** (v2.x used a different one that no longer
+> exists). Uninstall v2.x once before installing v3.0; after that, v3.x updates install
+> in place. Releases here are signed with the maintainer's key. If you build and
 > sign with your own key, Android will refuse to install it as an update over
 > a release build (signature mismatch) - uninstall first.
 
